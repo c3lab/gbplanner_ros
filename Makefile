@@ -51,7 +51,7 @@ REBUILD_PKG ?= gbplanner
 #   make run-sim robot0
 #   make run-sim robot1
 # Set ROS_DOMAIN_ID explicitly only to isolate whole robots from each other.
-ROS_DOMAIN_ID ?= 0
+ROS_DOMAIN_ID ?= 46
 
 # Where the subt_cave_sim models live, for every UAV scenario's world. `make
 # bootstrap` downloads them here - about 3.9 GB over git-lfs, pinned in
