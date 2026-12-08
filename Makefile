@@ -135,12 +135,12 @@ build-all: ## Build everything: image, workspace sources, workspace
 
 run-dev: ## Interactive dev shell over the workspace
 	@test -n "$$SSH_AUTH_SOCK" || (echo "SSH_AUTH_SOCK is not set. Start ssh-agent and run ssh-add before make run-dev." && exit 1)
-	@xhost +SI:localuser:root >/dev/null
+	@if [ -n "$$DISPLAY" ]; then xhost +SI:localuser:root >/dev/null; fi
 	@$(COMPOSE) run --rm --name $(CONTAINER_NAME)-dev dev
 
 run: ## Launch gbplanner (LAUNCH_FILE=$(LAUNCH_FILE))
 	@test -n "$$SSH_AUTH_SOCK" || (echo "SSH_AUTH_SOCK is not set. Start ssh-agent and run ssh-add before make run." && exit 1)
-	@xhost +SI:localuser:root >/dev/null
+	@if [ -n "$$DISPLAY" ]; then xhost +SI:localuser:root >/dev/null; fi
 	@echo "Launching gbplanner $(LAUNCH_FILE)..."
 	@$(COMPOSE) run --rm run
 
@@ -158,7 +158,7 @@ run-sim: ## Run a scenario (make run-sim uav_cave) or one namespaced stack (make
 ifneq ($(RUN_SIM_REBUILD),)
 	@$(MAKE) rebuild
 endif
-	@xhost +SI:localuser:root >/dev/null
+	@if [ -n "$$DISPLAY" ]; then xhost +SI:localuser:root >/dev/null; fi
 ifneq ($(SCENARIO),)
 	@echo "Scenario '$(SCENARIO)': $(DESC_$(SCENARIO))"
 ifeq ($(findstring world:=,$(ARGS)),)
