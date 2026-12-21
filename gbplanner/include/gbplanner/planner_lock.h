@@ -160,12 +160,15 @@ typename rclcpp::Subscription<MessageT>::SharedPtr createSubscription(
       options);
 }
 
+// On the node's clock, so it follows sim time like ROS 1's createTimer: a wall
+// timer fires more often per simulated second whenever the real-time factor
+// drops below 1.
 template <typename DurationT, typename CallbackT>
-rclcpp::TimerBase::SharedPtr createWallTimer(
+rclcpp::TimerBase::SharedPtr createTimer(
     rclcpp::Node* node, PlannerLock& lock,
     const rclcpp::CallbackGroup::SharedPtr& group, DurationT period,
     CallbackT callback) {
-  return node->create_wall_timer(
+  return node->create_timer(
       period,
       [&lock, callback]() {
         auto guard = lock.acquire();

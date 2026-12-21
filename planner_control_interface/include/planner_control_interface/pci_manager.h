@@ -28,17 +28,36 @@ typedef Eigen::Matrix<double, 5, 1> StateVec;
 #define global_verbosity Verbosity::WARN
 #define param_verbosity Verbosity::SILENT
 
-// Blocks until an outgoing service call completes.  Safe from any callback in
-// PCIManager::mainCallbackGroup(): every client is created in
-// PCIManager::clientCallbackGroup(), a different (reentrant) group, and the
-// node is spun by a MultiThreadedExecutor, so the response is delivered on
-// another thread.
-template <typename FutureT>
-bool waitForResponse(FutureT& future) {
+// Blocks until an outgoing service call completes, or fails it when the server
+// goes away. Safe from any callback in PCIManager::mainCallbackGroup(): every
+// client is created in PCIManager::clientCallbackGroup(), a different
+// (reentrant) group, and the node is spun by a MultiThreadedExecutor, so the
+// response is delivered on another thread.
+//
+// ros::ServiceClient::call() returned false as soon as the server's
+// connection dropped, so a planner that crashed mid-call never left the PCI
+// stuck. rclcpp has no such signal for a pending request: the future just never
+// becomes ready. The closest equivalent is the server disappearing from the
+// graph, which is checked on every poll. A short grace period keeps a
+// discovery hiccup from failing a call that is still being served. There is
+// deliberately no overall timeout: ROS 1 had none, and a global planning call
+// can legitimately take many seconds.
+template <typename ClientT, typename FutureT>
+bool waitForResponse(const ClientT& client, FutureT& future) {
+  constexpr auto kPoll = std::chrono::milliseconds(20);
+  constexpr auto kServerGoneGrace = std::chrono::seconds(1);
+  auto last_seen = std::chrono::steady_clock::now();
   while (rclcpp::ok()) {
-    if (future.wait_for(std::chrono::milliseconds(20)) ==
-        std::future_status::ready)
-      return true;
+    if (future.wait_for(kPoll) == std::future_status::ready) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (client->service_is_ready()) {
+      last_seen = now;
+    } else if (now - last_seen > kServerGoneGrace) {
+      RCLCPP_ERROR(rclcpp::get_logger("pci"),
+                   "Service %s went away during a call; failing it",
+                   client->get_service_name());
+      return false;
+    }
   }
   return false;
 }
@@ -50,9 +69,12 @@ template <typename ClientT, typename RequestT>
 typename ClientT::element_type::SharedResponse callService(
     const ClientT& client, const RequestT& request) {
   if (!client->service_is_ready()) return nullptr;
-  typename ClientT::element_type::SharedFuture future =
-      client->async_send_request(request).future.share();
-  if (!waitForResponse(future)) return nullptr;
+  auto pending = client->async_send_request(request);
+  typename ClientT::element_type::SharedFuture future = pending.future.share();
+  if (!waitForResponse(client, future)) {
+    client->remove_pending_request(pending.request_id);
+    return nullptr;
+  }
   return future.get();
 }
 

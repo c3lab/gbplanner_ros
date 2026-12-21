@@ -136,6 +136,10 @@ class PlannerControlInterface {
   rclcpp::CallbackGroup::SharedPtr main_cb_group_;
   rclcpp::CallbackGroup::SharedPtr client_cb_group_;
   rclcpp::TimerBase::SharedPtr run_timer_;
+  rclcpp::TimerBase::SharedPtr goal_vis_timer_;
+  // Goal marker publications still owed by setGoal. Main group only.
+  int goal_vis_remaining_ = 0;
+  void goalVisTimerCallback();
   bool services_connected_ = false;
   bool initialized_ = false;
 

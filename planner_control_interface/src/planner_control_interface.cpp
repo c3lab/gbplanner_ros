@@ -266,6 +266,16 @@ PlannerControlInterface::PlannerControlInterface(
                          "[PCI]: Starting run() loop");
   run_timer_ = node_->create_timer(
       50ms, std::bind(&PlannerControlInterface::run, this), main_cb_group_);
+  // Republishes the goal marker that setGoal starts; see there.
+  goal_vis_timer_ = node_->create_timer(
+      100ms, std::bind(&PlannerControlInterface::goalVisTimerCallback, this),
+      main_cb_group_);
+}
+
+void PlannerControlInterface::goalVisTimerCallback() {
+  if (goal_vis_remaining_ <= 0) return;
+  publishGoToWaypointVisualization(set_waypoint_stamped_);
+  --goal_vis_remaining_;
 }
 
 void PlannerControlInterface::poseGoalCallback(
@@ -309,11 +319,13 @@ void PlannerControlInterface::setGoal(
       pose_in_world_frame.pose.position.x, pose_in_world_frame.pose.position.y,
       pose_in_world_frame.pose.position.z,
       pose_in_world_frame.header.frame_id.c_str());
-  rclcpp::Rate rr(10.0, node_->get_clock());  // 10Hz
-  for (int i = 0; i < 5; ++i) {
-    publishGoToWaypointVisualization(set_waypoint_stamped_);
-    rr.sleep();
-  }
+  // ROS 1 published the marker five times at 10 Hz with ros::spinOnce() in
+  // the loop, so odometry, the run loop and the execution timer kept going
+  // during those 0.5 s. A sleep here would instead stop the whole main group,
+  // freezing the carrot on every goal. Publish once now and let
+  // goalVisTimerCallback do the other four at the same rate.
+  publishGoToWaypointVisualization(set_waypoint_stamped_);
+  goal_vis_remaining_ = 4;
 }
 
 void PlannerControlInterface::passingGateCallback(

@@ -56,7 +56,7 @@ void Rrg::initializeAttributes() {
   add_frontiers_to_global_graph_ = false;
   //
   exploring_direction_ = 0.0;
-  periodic_timer_ = planner_lock::createWallTimer(
+  periodic_timer_ = planner_lock::createTimer(
       node_, planner_lock_, planner_cb_group_,
       std::chrono::duration<double>(kTimerPeriod), [this]() { timerCallback(); });
   odometry_ready = false;
@@ -97,15 +97,15 @@ void Rrg::initializeAttributes() {
   explored_voxels_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
       "gbplanner/explored_voxels", rclcpp::QoS(1).transient_local());
   //
-  global_graph_update_timer_ = planner_lock::createWallTimer(
+  global_graph_update_timer_ = planner_lock::createTimer(
       node_, planner_lock_, planner_cb_group_,
       std::chrono::duration<double>(kGlobalGraphUpdateTimerPeriod), [this]() { expandGlobalGraphTimerCallback(); });
 
-  global_graph_frontier_addition_timer_ = planner_lock::createWallTimer(
+  global_graph_frontier_addition_timer_ = planner_lock::createTimer(
       node_, planner_lock_, planner_cb_group_,
       std::chrono::duration<double>(kGlobalGraphFrontierAdditionTimerPeriod), [this]() { expandGlobalGraphFrontierAdditionTimerCallback(); });
 
-  camera_annotation_timer_ = planner_lock::createWallTimer(
+  camera_annotation_timer_ = planner_lock::createTimer(
       node_, planner_lock_, planner_cb_group_, std::chrono::duration<double>(0.1),
       [this]() { cameraAnnotationTimerCallback(); });
 
