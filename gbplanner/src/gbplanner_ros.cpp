@@ -4,18 +4,21 @@
 
 GbplannerRos::GbplannerRos(rclcpp::Node* node) : node_(node)
 {
-  using std::placeholders::_1;
-  using std::placeholders::_2;
-
-  planner_service_ = node_->create_service<planner_msgs::srv::PlannerSrv>(
-      "gbplanner_ros",
-      std::bind(&GbplannerRos::plannerServiceCallback, this, _1, _2));
-  
-  planner_homing_service_ = node_->create_service<planner_msgs::srv::PlannerHoming>(
-      "gbplanner_ros_homing",
-      std::bind(&GbplannerRos::plannerHomingServiceCallback, this, _1, _2));
-  
+  // Built first: the services below run under its planner lock.
   gbplanner_.reset(new Gbplanner(node_));
+  Rrg* rrg = gbplanner_->rrg_;
+
+  planner_service_ = planner_lock::createService<planner_msgs::srv::PlannerSrv>(
+      node_, rrg->plannerLock(), rrg->plannerCallbackGroup(), "gbplanner_ros",
+      [this](const auto req, auto res) { plannerServiceCallback(req, res); });
+
+  planner_homing_service_ =
+      planner_lock::createService<planner_msgs::srv::PlannerHoming>(
+          node_, rrg->plannerLock(), rrg->plannerCallbackGroup(),
+          "gbplanner_ros_homing",
+          [this](const auto req, auto res) {
+            plannerHomingServiceCallback(req, res);
+          });
 
   registerTree();
 }

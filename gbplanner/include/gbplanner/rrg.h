@@ -1,6 +1,7 @@
 #ifndef RRG_H_
 #define RRG_H_
 
+#include <atomic>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -42,6 +43,7 @@
 
 #include "adaptive_obb/adaptive_obb.h"
 #include "gbplanner/gbplanner_rviz.h"
+#include "gbplanner/planner_lock.h"
 #include "planner_common/geofence_manager.h"
 #include "planner_common/graph.h"
 #include "planner_common/graph_base.h"
@@ -126,6 +128,16 @@ enum OpeningApproval {
 
 class Rrg {
  public:
+  // Threading, see planner_lock.h. Gbplanner and GbplannerRos create their
+  // entities through these so all planner callbacks share one lock.
+  PlannerLock& plannerLock() { return planner_lock_; }
+  const rclcpp::CallbackGroup::SharedPtr& plannerCallbackGroup() const {
+    return planner_cb_group_;
+  }
+  const rclcpp::CallbackGroup::SharedPtr& queryCallbackGroup() const {
+    return query_cb_group_;
+  }
+
   enum GraphStatus {
     OK = 0,                // Everything is OK as expected.
     ERR_KDTREE,            // Could not search nearest neigbors from kdtree.
@@ -232,10 +244,9 @@ class Rrg {
   void clearUntraversableZones();
   void setState(StateVec& state);
 
-  // Snapshot of the pose under state_mutex_. A planning cycle takes one copy at
-  // the start and uses it throughout: ROS 1's single spin thread froze the pose
-  // for the whole cycle, and reading the live member per query would instead
-  // build a graph from a root that drifts while it is being built.
+  // Latest odometry pose, read under state_mutex_. Planner code uses
+  // current_state_ instead, which the planner lock refreshes from this on every
+  // acquisition: the pose stays frozen for a whole callback, as under ROS 1.
   StateVec getCurrentState() const;
   void setBoundMode(BoundModeType bmode);
   void setRootMode(bool plan_ahead);
@@ -443,6 +454,16 @@ class Rrg {
   std::string world_frame_ = "world";
 
   rclcpp::Node* node_;
+
+  // See planner_lock.h. Every planner callback, in Rrg, Gbplanner and
+  // GbplannerRos, runs under this lock.
+  PlannerLock planner_lock_;
+  // All planner callbacks. Mutually exclusive, like the single ROS 1 thread.
+  rclcpp::CallbackGroup::SharedPtr planner_cb_group_;
+  // The D-GHOST queries. A group of their own so they can be served while a
+  // planning callback sits in runGlobalPlanner's wait with the lock released,
+  // which is when ROS 1's spinOnce() served them.
+  rclcpp::CallbackGroup::SharedPtr query_cb_group_;
 
   // One buffer/listener pair for the whole class.  The ROS 1 code created a
   // throw-away tf::TransformListener inside addGeofenceAreas() and
@@ -762,6 +783,10 @@ class Rrg {
   // could not refresh during the wait in runGlobalPlanner - which is the entire
   // point of that wait.
   mutable std::mutex state_mutex_;
+  // Latest odometry pose, under state_mutex_. Only setState writes it.
+  StateVec latest_state_;
+  // The planner's own copy of the pose, refreshed from latest_state_ each time
+  // the planner lock is taken. Only touched with the planner lock held.
   StateVec current_state_;
   StateVec state_for_planning_;
   double cam_pitch_;
@@ -775,12 +800,13 @@ class Rrg {
   std::shared_ptr<SampleStatistic> stat_, stat_chrono_;
 
   //
-  int planner_trigger_count_;
+  // Read by setState on the odometry thread.
+  std::atomic<int> planner_trigger_count_;
 
   // Temprary variable for timing purpose.
   TIMER ttime;
 
-  bool odometry_ready;
+  std::atomic<bool> odometry_ready;
 
   // State variables for the planner
   int num_low_gain_iters_;

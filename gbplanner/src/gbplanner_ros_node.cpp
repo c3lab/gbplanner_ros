@@ -29,21 +29,16 @@ int main(int argc, char** argv) {
 
   GbplannerRos planner(node.get());
 
-  // Two threads, two groups. Everything except odometry stays in the node's
-  // default mutually-exclusive group, which keeps the planner's map reads and
-  // the voxblox integration callbacks that MapManager registers on this same
-  // node from ever overlapping - the property a single ros::spin() gave for
-  // free, and which matters because the map is not thread-safe.
-  //
-  // Odometry alone sits in its own group. runGlobalPlanner waits three seconds
-  // specifically so a fresher pose arrives, and under a single-threaded
-  // executor nothing could deliver one: the wait was pure delay. setState only
-  // takes state_mutex_ for the pose, so it now runs during that wait without
-  // touching anything the planning callback holds.
-  //
-  // Two threads, not more: a third would have nothing to run, since every other
-  // callback is in one mutually-exclusive group.
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+  // Four groups, one thread each, standing in for ROS 1's single spin thread
+  // (see gbplanner/planner_lock.h):
+  //  - planner: every planning callback, mutually exclusive;
+  //  - query: the D-GHOST services, so they can run while a planning callback
+  //    has released the lock in runGlobalPlanner's wait;
+  //  - odometry: the pose sources, outside the lock;
+  //  - default: voxblox, which takes the same mutex as the planner lock to
+  //    integrate a cloud, so it lands between planner callbacks.
+  // Planner and query callbacks never overlap: both run under the lock.
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 4);
   executor.add_node(node);
   executor.spin();
 

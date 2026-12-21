@@ -22,6 +22,18 @@ Rrg::Rrg(rclcpp::Node* node, MapManager* map_manager)
 }
 
 void Rrg::initializeAttributes() {
+  // Before any entity is created: every callback below runs under this lock
+  // and in one of these groups. See planner_lock.h.
+  planner_lock_.setMutex(&map_manager_->getMapMutex());
+  planner_lock_.addSnapshotHook([this]() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    current_state_ = latest_state_;
+  });
+  planner_cb_group_ =
+      node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  query_cb_group_ =
+      node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
   visualization_ = new Visualization(node_);
 
   geofence_manager_.reset(new GeofenceManager());
@@ -44,9 +56,9 @@ void Rrg::initializeAttributes() {
   add_frontiers_to_global_graph_ = false;
   //
   exploring_direction_ = 0.0;
-  periodic_timer_ = node_->create_wall_timer(
-      std::chrono::duration<double>(kTimerPeriod),
-      std::bind(&Rrg::timerCallback, this));
+  periodic_timer_ = planner_lock::createWallTimer(
+      node_, planner_lock_, planner_cb_group_,
+      std::chrono::duration<double>(kTimerPeriod), [this]() { timerCallback(); });
   odometry_ready = false;
   last_state_marker_ << 0, 0, 0, 0, 0;
   last_state_marker_global_ << 0, 0, 0, 0, 0;
@@ -85,39 +97,33 @@ void Rrg::initializeAttributes() {
   explored_voxels_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
       "gbplanner/explored_voxels", rclcpp::QoS(1).transient_local());
   //
-  global_graph_update_timer_ = node_->create_wall_timer(
-      std::chrono::duration<double>(kGlobalGraphUpdateTimerPeriod),
-      std::bind(&Rrg::expandGlobalGraphTimerCallback, this));
+  global_graph_update_timer_ = planner_lock::createWallTimer(
+      node_, planner_lock_, planner_cb_group_,
+      std::chrono::duration<double>(kGlobalGraphUpdateTimerPeriod), [this]() { expandGlobalGraphTimerCallback(); });
 
-  global_graph_frontier_addition_timer_ = node_->create_wall_timer(
-      std::chrono::duration<double>(kGlobalGraphFrontierAdditionTimerPeriod),
-      std::bind(&Rrg::expandGlobalGraphFrontierAdditionTimerCallback, this));
+  global_graph_frontier_addition_timer_ = planner_lock::createWallTimer(
+      node_, planner_lock_, planner_cb_group_,
+      std::chrono::duration<double>(kGlobalGraphFrontierAdditionTimerPeriod), [this]() { expandGlobalGraphFrontierAdditionTimerCallback(); });
 
-  camera_annotation_timer_ = node_->create_wall_timer(
-      std::chrono::duration<double>(0.1),
-      std::bind(&Rrg::cameraAnnotationTimerCallback, this));
+  camera_annotation_timer_ = planner_lock::createWallTimer(
+      node_, planner_lock_, planner_cb_group_, std::chrono::duration<double>(0.1),
+      [this]() { cameraAnnotationTimerCallback(); });
 
-  semantics_subscriber_ =
-      node_->create_subscription<planner_semantic_msgs::msg::SemanticPoint>(
-          "semantic_location", 100,
-          [this](const planner_semantic_msgs::msg::SemanticPoint& msg) {
-            semanticsCallback(msg);
-          });
+  semantics_subscriber_ = planner_lock::createSubscription<planner_semantic_msgs::msg::SemanticPoint>(
+      node_, planner_lock_, planner_cb_group_, "semantic_location", rclcpp::QoS(100),
+      [this](const planner_semantic_msgs::msg::SemanticPoint& msg) { semanticsCallback(msg); });
 
-  stop_srv_subscriber_ = node_->create_subscription<std_msgs::msg::Bool>(
-      "planner_control_interface/stop_request", 100,
+  stop_srv_subscriber_ = planner_lock::createSubscription<std_msgs::msg::Bool>(
+      node_, planner_lock_, planner_cb_group_, "planner_control_interface/stop_request", rclcpp::QoS(100),
       [this](const std_msgs::msg::Bool& msg) { stopMsgCallback(msg); });
-  opening_detection_sub_ =
-      node_->create_subscription<planner_msgs::msg::MultipleOpeningDetections>(
-          "opening_detections", 100,
-          [this](const planner_msgs::msg::MultipleOpeningDetections& msg) {
-            openingDetectionCallback(msg);
-          });
-  query_pt_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
-      "query_point", 1,
+  opening_detection_sub_ = planner_lock::createSubscription<planner_msgs::msg::MultipleOpeningDetections>(
+      node_, planner_lock_, planner_cb_group_, "opening_detections", rclcpp::QoS(100),
+      [this](const planner_msgs::msg::MultipleOpeningDetections& msg) { openingDetectionCallback(msg); });
+  query_pt_sub_ = planner_lock::createSubscription<geometry_msgs::msg::PoseStamped>(
+      node_, planner_lock_, planner_cb_group_, "query_point", rclcpp::QoS(1),
       [this](const geometry_msgs::msg::PoseStamped& msg) { queryPtCallback(msg); });
-  cam_pitch_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
-      "cam_pitch", 1,
+  cam_pitch_sub_ = planner_lock::createSubscription<sensor_msgs::msg::JointState>(
+      node_, planner_lock_, planner_cb_group_, "cam_pitch", rclcpp::QoS(1),
       [this](const sensor_msgs::msg::JointState& msg) { camPitchCallback(msg); });
 
   time_log_pub_ = node_->create_publisher<std_msgs::msg::Float32MultiArray>(
@@ -128,38 +134,31 @@ void Rrg::initializeAttributes() {
   landing_srv_client_ = node_->create_client<std_srvs::srv::Empty>(
       "land_srv");  // The service name should be remapped in the launch file
 
-  reset_timer_srv_ = node_->create_service<std_srvs::srv::Trigger>(
-      "gbplanner/reset_timer",
-      std::bind(&Rrg::resetTimerCallback, this, std::placeholders::_1,
-                std::placeholders::_2));
+  reset_timer_srv_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, planner_lock_, planner_cb_group_, "gbplanner/reset_timer",
+      [this](const auto req, auto res) { resetTimerCallback(req, res); });
 
-  pass_opening_srv_ = node_->create_service<std_srvs::srv::Trigger>(
-      "get_opening_traversal_path",
-      std::bind(&Rrg::getOpeningPathCallback, this, std::placeholders::_1,
-                std::placeholders::_2));
-  approve_passing_srv_ =
-      node_->create_service<planner_msgs::srv::PlannerOpeningApproval>(
-          "approve_opening_traversal",
-          std::bind(&Rrg::approvePassingCallback, this, std::placeholders::_1,
-                    std::placeholders::_2));
-  reset_map_srv_ = node_->create_service<std_srvs::srv::Trigger>(
-      "reset_map", std::bind(&Rrg::resetMapCallback, this,
-                             std::placeholders::_1, std::placeholders::_2));
-  explored_volume_srv_ = node_->create_service<std_srvs::srv::Trigger>(
-      "gbplanner/get_explored_volume",
-      std::bind(&Rrg::getExploredVolumeCallback, this, std::placeholders::_1,
-                std::placeholders::_2));
-  query_srv_ = node_->create_service<std_srvs::srv::Trigger>(
-      "query_srv", std::bind(&Rrg::queryCallback, this, std::placeholders::_1,
-                             std::placeholders::_2));
-  remove_geofence_srv_ =
-      node_->create_service<planner_msgs::srv::PlannerSetPlanningMode>(
-          "remove_geofence",
-          std::bind(&Rrg::removeGeofenceCallback, this, std::placeholders::_1,
-                    std::placeholders::_2));
+  pass_opening_srv_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, planner_lock_, planner_cb_group_, "get_opening_traversal_path",
+      [this](const auto req, auto res) { getOpeningPathCallback(req, res); });
+  approve_passing_srv_ = planner_lock::createService<planner_msgs::srv::PlannerOpeningApproval>(
+      node_, planner_lock_, planner_cb_group_, "approve_opening_traversal",
+      [this](const auto req, auto res) { approvePassingCallback(req, res); });
+  reset_map_srv_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, planner_lock_, planner_cb_group_, "reset_map",
+      [this](const auto req, auto res) { resetMapCallback(req, res); });
+  explored_volume_srv_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, planner_lock_, query_cb_group_, "gbplanner/get_explored_volume",
+      [this](const auto req, auto res) { getExploredVolumeCallback(req, res); });
+  query_srv_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, planner_lock_, planner_cb_group_, "query_srv",
+      [this](const auto req, auto res) { queryCallback(req, res); });
+  remove_geofence_srv_ = planner_lock::createService<planner_msgs::srv::PlannerSetPlanningMode>(
+      node_, planner_lock_, planner_cb_group_, "remove_geofence",
+      [this](const auto req, auto res) { removeGeofenceCallback(req, res); });
 
-  ele_map_sub_ = node_->create_subscription<grid_map_msgs::msg::GridMap>(
-      "elevation_map", 1,
+  ele_map_sub_ = planner_lock::createSubscription<grid_map_msgs::msg::GridMap>(
+      node_, planner_lock_, planner_cb_group_, "elevation_map", rclcpp::QoS(1),
       [this](const grid_map_msgs::msg::GridMap& msg) { eleMapCallback(msg); });
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());
@@ -277,7 +276,8 @@ void Rrg::reset() {
 void Rrg::resetMapCallback(const std::shared_ptr<std_srvs::srv::Trigger::Request> req,
                            std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
   (void)req;
-  map_manager_->resetMap();
+  // voxblox's clear() takes the map mutex itself, and it is not recursive.
+  planner_lock_.runUnlocked([this]() { map_manager_->resetMap(); });
   res->success = true;
 }
 
@@ -1820,11 +1820,10 @@ void Rrg::expandGraph2(std::shared_ptr<GraphManager> graph_manager,
 }
 
 Rrg::GraphStatus Rrg::batchGraph(){
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   int loop_count = 0;
   int num_vertices = 1;
   int num_edges = 0;
@@ -2001,11 +2000,10 @@ Rrg::GraphStatus Rrg::batchGraph(){
 }
 
 Rrg::GraphStatus Rrg::buildGraph() {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   int loop_count = 0;
   int num_vertices = 1;
   int num_edges = 0;
@@ -3510,11 +3508,10 @@ void Rrg::printShortestPath(int id) {
 bool Rrg::search(geometry_msgs::msg::Pose source_pose,
                  geometry_msgs::msg::Pose target_pose, bool use_current_state,
                  std::vector<geometry_msgs::msg::Pose>& path_ret) {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   StateVec source;
   if (use_current_state)
     source = current_state_;
@@ -4907,9 +4904,10 @@ bool Rrg::updateFrontiers() {
   // that was never triggered leaves the global graph empty and there is
   // nothing for getFrontiers() to report.
   //
-  // Safe to run alongside the planner: the node spins single-threaded, so this
-  // can only land between iterations, and every iteration opens with reset()
-  // and rebuilds the local graph from scratch anyway.
+  // Safe to run alongside the planner: the get_frontiers service holds the
+  // planner lock, so this can only land between iterations or during
+  // runGlobalPlanner's wait, and every iteration opens with reset() and
+  // rebuilds the local graph from scratch anyway.
   bool use_current_state_og = planning_params_.use_current_state;
   planning_params_.use_current_state = true;
   reset();
@@ -5210,11 +5208,10 @@ void Rrg::getFrontiers(bool skip_gain_refresh,
 }
 
 std::vector<geometry_msgs::msg::Pose> Rrg::getHomingPath(std::string tgt_frame) {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   std::vector<geometry_msgs::msg::Pose> ret_path;
   ret_path = searchHomingPath(tgt_frame, current_state_);
   if (ret_path.size() < 1) return ret_path;
@@ -6673,11 +6670,10 @@ void Rrg::generateGridSamples(std::vector<int> &viewpoint_ids) {
 }
 
 std::vector<geometry_msgs::msg::Pose> Rrg::getInspectionPathBasic() {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   auto t1 = std::chrono::high_resolution_clock::now();
   auto t2 = t1;
 
@@ -6999,11 +6995,10 @@ std::vector<geometry_msgs::msg::Pose> Rrg::getInspectionPathBasic() {
 }
 
 std::vector<geometry_msgs::msg::Pose> Rrg::getInspectionPath() {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   // bool og_annotate_map_with_camera = planning_params_.annotate_map_with_camera;
   planning_params_.annotate_map_with_camera = true;
   auto t1 = std::chrono::high_resolution_clock::now();
@@ -7917,26 +7912,22 @@ bool Rrg::addRefPathToGraph(const std::shared_ptr<GraphManager> graph_manager,
 }
 
 void Rrg::setState(StateVec& state) {
-  // Split in two on purpose. The pose bookkeeping is cheap and must never wait
-  // on anything, because a planning cycle can hold the map lock for hundreds of
-  // milliseconds - and for three whole seconds inside runGlobalPlanner, whose
-  // only reason to exist is that a fresher pose arrives during the wait. The map
-  // mutations below are the part that genuinely conflicts with the planner, so
-  // only they take the map lock, and they take it after the pose is already
-  // recorded.
+  // Runs on the odometry thread, outside the planner lock. Split in two on
+  // purpose. The pose bookkeeping is cheap and must never wait on anything,
+  // because a planning callback holds the planner lock for hundreds of
+  // milliseconds. The map mutations below genuinely conflict with the planner,
+  // so only they take the map mutex, after the pose is already recorded.
+  // current_state_ is not written here: the planner lock copies latest_state_
+  // into it when a planner callback starts.
   const bool first_odometry = !odometry_ready;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    current_state_ = state;
+    latest_state_ = state;
     odometry_ready = true;
-    if (robot_backtracking_queue_.size()) {
-      if (robot_backtracking_queue_.size() >= backtracking_queue_max_size) {
-        robot_backtracking_queue_.pop();
-      }
-      robot_backtracking_queue_.emplace(current_state_);
-    } else {
-      robot_backtracking_queue_.emplace(state);
+    if (robot_backtracking_queue_.size() >= backtracking_queue_max_size) {
+      robot_backtracking_queue_.pop();
     }
+    robot_backtracking_queue_.emplace(state);
   }
 
   if (first_odometry) {
@@ -7952,8 +7943,7 @@ void Rrg::setState(StateVec& state) {
   if (planner_trigger_count_ < planning_params_.augment_free_voxels_time) {
     // Exclusive, and locked here rather than around the block above: this one
     // walks the layer directly through map_manager, which holds no lock of its
-    // own. This callback is in its own group, so it is the one place that can
-    // mutate the map while a planning cycle reads it.
+    // own. It waits for any planner callback in flight, as under ROS 1.
     std::unique_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
     map_manager_->augmentFreeBox(
         Eigen::Vector3d(state[0], state[1], state[2]) +
@@ -7964,7 +7954,7 @@ void Rrg::setState(StateVec& state) {
 
 StateVec Rrg::getCurrentState() const {
   std::lock_guard<std::mutex> lock(state_mutex_);
-  return current_state_;
+  return latest_state_;
 }
 
 void Rrg::freePointCloudtimerCallback() {
@@ -8090,9 +8080,15 @@ void Rrg::timerCallback() {
   // std::cout << "  robot back tracking queue size: " << robot_backtracking_queue_.size() << std::endl;
   double expand_graph_cumulative_time = 0;
   if (enforce_vertex_from_odometry) {
-    while (robot_backtracking_queue_.size()) {
-      StateVec bt_state = robot_backtracking_queue_.front();
-      robot_backtracking_queue_.pop();
+    // setState fills the queue from the odometry thread: take it whole.
+    std::queue<StateVec> backtracking_queue;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      std::swap(backtracking_queue, robot_backtracking_queue_);
+    }
+    while (backtracking_queue.size()) {
+      StateVec bt_state = backtracking_queue.front();
+      backtracking_queue.pop();
       if (robot_backtracking_prev_ == NULL)
         global_graph_->getNearestVertexInRange(&bt_state, kOdoEnforceLength, &robot_backtracking_prev_);
       if (robot_backtracking_prev_) {
@@ -8474,11 +8470,10 @@ void Rrg::setNextCompartmentCenter(Eigen::Vector3d &center)
 }
 
 std::vector<geometry_msgs::msg::Pose> Rrg::getOpeningTraversalPath(OpeningTraversalMode mode, OpeningTraversalStatus &status) {
-  // Shared for the whole cycle: the map must not change under a graph while it
-  // is being built. One acquisition per cycle rather than one per query - the
-  // RRG does thousands - and it nests nowhere, because nothing inside
-  // map_manager locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
 	std::vector<geometry_msgs::msg::Pose> through_path;
 
   RCLCPP_WARN_EXPRESSION(node_->get_logger(), global_verbosity >= Verbosity::DEBUG, "OPENING Mode: %d", mode);
@@ -9265,11 +9260,10 @@ std::vector<geometry_msgs::msg::Pose> Rrg::runGlobalPlanner(int vertex_id,
                                                        bool not_check_frontier,
                                                        bool ignore_time,
                                                        int &status) {
-  // Shared for the whole cycle: the map must not change while a graph is being
-  // built on it. One acquisition per cycle rather than one per query - the RRG
-  // does thousands - and it nests nowhere, because nothing inside map_manager
-  // locks.
-  std::shared_lock<std::shared_mutex> map_lock(map_manager_->getMapMutex());
+  // The map must not change under a graph while it is being built. Every
+  // caller is a planner callback that already holds the lock, so this is a
+  // no-op there; it only matters for a caller that does not.
+  auto planner_guard = planner_lock_.acquire();
   // @not_check_frontier: just check if it is feasible (collision-free + time)
   // @ignore_time: don't consider time budget.
 
@@ -9280,20 +9274,17 @@ std::vector<geometry_msgs::msg::Pose> Rrg::runGlobalPlanner(int vertex_id,
   //
   RCLCPP_INFO_EXPRESSION(node_->get_logger(), global_verbosity >= Verbosity::PLANNER_STATUS, "Global planner triggered");
   if (vertex_id) {
-    // ROS 1 slept here and pumped the queue with ros::spinOnce() so the odometry
-    // callback could refresh current_state_. rclcpp has no nested spin, so the
-    // refresh comes from the executor instead: the odometry subscription lives
-    // in its own callback group and setState only takes state_mutex_, so it runs
-    // freely while this callback sleeps.
+    // ROS 1 slept here and then called ros::spinOnce(), which ran everything
+    // queued meanwhile: odometry, voxblox's clouds and the D-GHOST queries.
+    // Here the same happens by releasing the planner lock for the wait - those
+    // callbacks sit in other groups and run on other executor threads - and
+    // taking it back afterwards, which also refreshes current_state_.
     const rclcpp::Time before = node_->now();
-    const StateVec state_before = getCurrentState();
-    // Drop the map lock for the wait. Holding it here would stall voxblox's
-    // integration for three seconds - about thirty clouds - to no purpose: this
-    // wait is about the pose, not the map.
-    map_lock.unlock();
-    node_->get_clock()->sleep_for(rclcpp::Duration::from_seconds(3.0));
-    map_lock.lock();
-    const StateVec state_after = getCurrentState();
+    const StateVec state_before = current_state_;
+    planner_lock_.runUnlocked([this]() {
+      node_->get_clock()->sleep_for(rclcpp::Duration::from_seconds(3.0));
+    });
+    const StateVec state_after = current_state_;
     RCLCPP_INFO_EXPRESSION(
         node_->get_logger(), global_verbosity >= Verbosity::PLANNER_STATUS,
         "Global planner waited %.2f s; odometry moved %.3f m during the wait",

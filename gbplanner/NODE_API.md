@@ -2,8 +2,13 @@
 
 Executable: `ros2 run gbplanner gbplanner_node`
 Node name: `gbplanner_node` (hard-coded in `src/gbplanner_ros_node.cpp`).
-Executor: `rclcpp::executors::SingleThreadedExecutor`, every callback in the node's
-default (mutually exclusive) callback group.
+Executor: `rclcpp::executors::MultiThreadedExecutor` with 4 threads. Planner
+callbacks run in one mutually exclusive group, the D-GHOST queries
+(`get_frontiers`, `get_target_costs`, `validate_frontiers`, `get_explored_volume`,
+`switch_operation_mode`) in a second, pose/odometry in a third, voxblox in the
+default group. Planner and query callbacks all run under one lock, the TSDF
+layer's mutex, which voxblox also takes to integrate a cloud: see
+`include/gbplanner/planner_lock.h`.
 
 All names below are given as the C++ code spells them. Relative names resolve
 against the node's namespace; names starting with `/` are absolute and are **not**

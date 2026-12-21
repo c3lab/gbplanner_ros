@@ -34,136 +34,108 @@ void Gbplanner::initializeAttributes() {
   using std::placeholders::_1;
   using std::placeholders::_2;
 
-  planner_service_ = node_->create_service<planner_msgs::srv::PlannerSrv>(
-      "gbplanner",
-      [this](const std::shared_ptr<planner_msgs::srv::PlannerSrv::Request> req,
-             std::shared_ptr<planner_msgs::srv::PlannerSrv::Response> res) {
-        plannerServiceCallback(*req, *res);
-      });
-  global_planner_service_ =
-      node_->create_service<planner_msgs::srv::PlannerGlobal>(
-          "gbplanner/global",
-          std::bind(&Gbplanner::globalPlannerServiceCallback, this, _1, _2));
-  planner_homing_service_ =
-      node_->create_service<planner_msgs::srv::PlannerHoming>(
-          "gbplanner/homing",
-          std::bind(&Gbplanner::homingServiceCallback, this, _1, _2));
-  planner_set_homing_pos_service_ =
-      node_->create_service<planner_msgs::srv::PlannerSetHomingPos>(
-          "gbplanner/set_homing_pos",
-          std::bind(&Gbplanner::setHomingPosServiceCallback, this, _1, _2));
-  planner_search_service_ =
-      node_->create_service<planner_msgs::srv::PlannerSearch>(
-          "gbplanner/search",
-          std::bind(&Gbplanner::plannerSearchServiceCallback, this, _1, _2));
-  planner_passing_gate_service_ =
-      node_->create_service<planner_msgs::srv::PlannerRequestPath>(
-          "gbplanner/passing_gate",
-          std::bind(&Gbplanner::passingGateCallback, this, _1, _2));
-  planner_set_global_bound_service_ =
-      node_->create_service<planner_msgs::srv::PlannerSetGlobalBound>(
-          "gbplanner/set_global_bound",
-          std::bind(&Gbplanner::setGlobalBound, this, _1, _2));
-  planner_set_dynamic_global_bound_service_ =
-      node_->create_service<planner_msgs::srv::PlannerDynamicGlobalBound>(
-          "gbplanner/set_dynamic_global_bound",
-          std::bind(&Gbplanner::setDynamicGlobalBound, this, _1, _2));
-  planner_clear_untraversable_zones_service_ =
-      node_->create_service<std_srvs::srv::Trigger>(
-          "gbplanner/clear_untraversable_zones",
-          std::bind(&Gbplanner::clearUntraversableZones, this, _1, _2));
-  planner_load_graph_service_ =
-      node_->create_service<planner_msgs::srv::PlannerStringTrigger>(
-          "gbplanner/load_graph",
-          std::bind(&Gbplanner::plannerLoadGraphCallback, this, _1, _2));
-  planner_save_graph_service_ =
-      node_->create_service<planner_msgs::srv::PlannerStringTrigger>(
-          "gbplanner/save_graph",
-          std::bind(&Gbplanner::plannerSaveGraphCallback, this, _1, _2));
-  planner_goto_wp_service_ =
-      node_->create_service<planner_msgs::srv::PlannerGoToWaypoint>(
-          "gbplanner/go_to_waypoint",
-          std::bind(&Gbplanner::plannerGotoWaypointCallback, this, _1, _2));
-  planner_get_frontiers_service_ =
-      node_->create_service<planner_msgs::srv::PlannerGetFrontiers>(
-          "gbplanner/get_frontiers",
-          std::bind(&Gbplanner::plannerGetFrontiersCallback, this, _1, _2));
-  planner_get_target_costs_service_ =
-      node_->create_service<planner_msgs::srv::PlannerGetTargetCosts>(
-          "gbplanner/get_target_costs",
-          std::bind(&Gbplanner::plannerGetTargetCostsCallback, this, _1, _2));
-  planner_validate_frontiers_service_ =
-      node_->create_service<planner_msgs::srv::PlannerValidateFrontiers>(
-          "gbplanner/validate_frontiers",
-          std::bind(&Gbplanner::plannerValidateFrontiersCallback, this, _1, _2));
-  planner_enable_untraversable_polygon_subscriber_service_ =
-      node_->create_service<std_srvs::srv::SetBool>(
-          "gbplanner/enable_untraversable_polygon_subscriber",
-          std::bind(
-              &Gbplanner::plannerEnableUntraversablePolygonSubscriberCallback,
-              this, _1, _2));
-  planner_set_planning_trigger_mode_service_ =
-      node_->create_service<planner_msgs::srv::PlannerSetPlanningMode>(
-          "gbplanner/set_planning_trigger_mode",
-          std::bind(&Gbplanner::plannerSetPlanningTriggerModeCallback, this, _1,
-                    _2));
+  planner_service_ = planner_lock::createService<planner_msgs::srv::PlannerSrv>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner",
+      [this](const auto req, auto res) { plannerServiceCallback(*req, *res); });
+  global_planner_service_ = planner_lock::createService<planner_msgs::srv::PlannerGlobal>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/global",
+      [this](const auto req, auto res) { globalPlannerServiceCallback(req, res); });
+  planner_homing_service_ = planner_lock::createService<planner_msgs::srv::PlannerHoming>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/homing",
+      [this](const auto req, auto res) { homingServiceCallback(req, res); });
+  planner_set_homing_pos_service_ = planner_lock::createService<planner_msgs::srv::PlannerSetHomingPos>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/set_homing_pos",
+      [this](const auto req, auto res) { setHomingPosServiceCallback(req, res); });
+  planner_search_service_ = planner_lock::createService<planner_msgs::srv::PlannerSearch>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/search",
+      [this](const auto req, auto res) { plannerSearchServiceCallback(req, res); });
+  planner_passing_gate_service_ = planner_lock::createService<planner_msgs::srv::PlannerRequestPath>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/passing_gate",
+      [this](const auto req, auto res) { passingGateCallback(req, res); });
+  planner_set_global_bound_service_ = planner_lock::createService<planner_msgs::srv::PlannerSetGlobalBound>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/set_global_bound",
+      [this](const auto req, auto res) { setGlobalBound(req, res); });
+  planner_set_dynamic_global_bound_service_ = planner_lock::createService<planner_msgs::srv::PlannerDynamicGlobalBound>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/set_dynamic_global_bound",
+      [this](const auto req, auto res) { setDynamicGlobalBound(req, res); });
+  planner_clear_untraversable_zones_service_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/clear_untraversable_zones",
+      [this](const auto req, auto res) { clearUntraversableZones(req, res); });
+  planner_load_graph_service_ = planner_lock::createService<planner_msgs::srv::PlannerStringTrigger>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/load_graph",
+      [this](const auto req, auto res) { plannerLoadGraphCallback(req, res); });
+  planner_save_graph_service_ = planner_lock::createService<planner_msgs::srv::PlannerStringTrigger>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/save_graph",
+      [this](const auto req, auto res) { plannerSaveGraphCallback(req, res); });
+  planner_goto_wp_service_ = planner_lock::createService<planner_msgs::srv::PlannerGoToWaypoint>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/go_to_waypoint",
+      [this](const auto req, auto res) { plannerGotoWaypointCallback(req, res); });
+  planner_get_frontiers_service_ = planner_lock::createService<planner_msgs::srv::PlannerGetFrontiers>(
+      node_, rrg_->plannerLock(), rrg_->queryCallbackGroup(), "gbplanner/get_frontiers",
+      [this](const auto req, auto res) { plannerGetFrontiersCallback(req, res); });
+  planner_get_target_costs_service_ = planner_lock::createService<planner_msgs::srv::PlannerGetTargetCosts>(
+      node_, rrg_->plannerLock(), rrg_->queryCallbackGroup(), "gbplanner/get_target_costs",
+      [this](const auto req, auto res) { plannerGetTargetCostsCallback(req, res); });
+  planner_validate_frontiers_service_ = planner_lock::createService<planner_msgs::srv::PlannerValidateFrontiers>(
+      node_, rrg_->plannerLock(), rrg_->queryCallbackGroup(), "gbplanner/validate_frontiers",
+      [this](const auto req, auto res) { plannerValidateFrontiersCallback(req, res); });
+  planner_enable_untraversable_polygon_subscriber_service_ = planner_lock::createService<std_srvs::srv::SetBool>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/enable_untraversable_polygon_subscriber",
+      [this](const auto req, auto res) { plannerEnableUntraversablePolygonSubscriberCallback(req, res); });
+  planner_set_planning_trigger_mode_service_ = planner_lock::createService<planner_msgs::srv::PlannerSetPlanningMode>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/set_planning_trigger_mode",
+      [this](const auto req, auto res) { plannerSetPlanningTriggerModeCallback(req, res); });
 
-  inspection_path_service_ =
-      node_->create_service<planner_msgs::srv::PlannerSrv>(
-          "gbplanner/get_inspection_path",
-          std::bind(&Gbplanner::inspectionServiceCallback, this, _1, _2));
+  inspection_path_service_ = planner_lock::createService<planner_msgs::srv::PlannerSrv>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/get_inspection_path",
+      [this](const auto req, auto res) { inspectionServiceCallback(req, res); });
 
-  force_compartment_transition_service_ =
-      node_->create_service<std_srvs::srv::Trigger>(
-          "gbplanner/force_compartment_transition",
-          std::bind(&Gbplanner::forceCompartmentChangeServiceCallback, this, _1,
-                    _2));
+  force_compartment_transition_service_ = planner_lock::createService<std_srvs::srv::Trigger>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "gbplanner/force_compartment_transition",
+      [this](const auto req, auto res) { forceCompartmentChangeServiceCallback(req, res); });
 
-  switch_operation_mode_service_ = node_->create_service<std_srvs::srv::SetBool>(
-      "gbplanner/switch_operation_mode",
-      std::bind(&Gbplanner::switchOperationModeServiceCallback, this, _1, _2));
+  switch_operation_mode_service_ = planner_lock::createService<std_srvs::srv::SetBool>(
+      node_, rrg_->plannerLock(), rrg_->queryCallbackGroup(), "gbplanner/switch_operation_mode",
+      [this](const auto req, auto res) { switchOperationModeServiceCallback(req, res); });
 
+  // The pose sources get their own group and stay outside the planner lock,
+  // so a pose can arrive while a planning callback is in flight - in
+  // particular during runGlobalPlanner's wait, which exists for that. setState
+  // only records it; the planner picks it up when it next takes the lock.
+  odometry_cb_group_ =
+      node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  rclcpp::SubscriptionOptions odometry_options;
+  odometry_options.callback_group = odometry_cb_group_;
   pose_subscriber_ =
       node_->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
           "pose", 100,
           [this](const geometry_msgs::msg::PoseWithCovarianceStamped& msg) {
             poseCallback(msg);
-          });
+          },
+          odometry_options);
   pose_stamped_subscriber_ =
       node_->create_subscription<geometry_msgs::msg::PoseStamped>(
           "pose_stamped", 100,
           [this](const geometry_msgs::msg::PoseStamped& msg) {
             poseStampedCallback(msg);
-          });
-  // Odometry gets its own mutually-exclusive group so it can run while a
-  // planning callback is in flight. Everything else stays in the node's default
-  // group, which keeps voxblox's own integration callbacks mutually exclusive
-  // with the planner's map reads exactly as a single spin thread did.
-  odometry_cb_group_ =
-      node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  rclcpp::SubscriptionOptions odometry_options;
-  odometry_options.callback_group = odometry_cb_group_;
+          },
+          odometry_options);
   odometry_subscriber_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "odometry", 100,
       [this](const nav_msgs::msg::Odometry& msg) { odometryCallback(msg); },
       odometry_options);
-  robot_status_subcriber_ =
-      node_->create_subscription<planner_msgs::msg::RobotStatus>(
-          "/robot_status", 1, [this](const planner_msgs::msg::RobotStatus& msg) {
-            robotStatusCallback(msg);
-          });
+  robot_status_subcriber_ = planner_lock::createSubscription<planner_msgs::msg::RobotStatus>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "/robot_status",
+      rclcpp::QoS(1), [this](const planner_msgs::msg::RobotStatus& msg) { robotStatusCallback(msg); });
   subscribeUntraversablePolygon();
 
-  local_nav_goal_subscriber_ =
-      node_->create_subscription<geometry_msgs::msg::PoseStamped>(
-          "local_navigation_goal", 100,
-          [this](const geometry_msgs::msg::PoseStamped& msg) {
-            localNavGoalCallback(msg);
-          });
+  local_nav_goal_subscriber_ = planner_lock::createSubscription<geometry_msgs::msg::PoseStamped>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "local_navigation_goal",
+      rclcpp::QoS(100), [this](const geometry_msgs::msg::PoseStamped& msg) { localNavGoalCallback(msg); });
 
-  stop_srv_subscriber_ = node_->create_subscription<std_msgs::msg::Bool>(
-      "planner_control_interface/stop_request", 5,
-      [this](const std_msgs::msg::Bool& msg) { stopMsgCallback(msg); });
+  stop_srv_subscriber_ = planner_lock::createSubscription<std_msgs::msg::Bool>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "planner_control_interface/stop_request",
+      rclcpp::QoS(5), [this](const std_msgs::msg::Bool& msg) { stopMsgCallback(msg); });
 
   global_planner_local_goal_pub_ =
       node_->create_publisher<geometry_msgs::msg::PoseStamped>(
@@ -179,7 +151,12 @@ void Gbplanner::initializeAttributes() {
   }
   
   planner_mode_ = PlannerMode::kExploration;
-  
+
+  // Same snapshot as Rrg's: current_state_ is the pose at the start of the
+  // callback, never written from the odometry thread.
+  rrg_->plannerLock().addSnapshotHook(
+      [this]() { current_state_ = rrg_->getCurrentState(); });
+
 
   BoundedSpaceParams rrg_global_bounds;
   rrg_->getGlobalBoundParams(rrg_global_bounds);
@@ -255,12 +232,9 @@ void Gbplanner::plannerValidateFrontiersCallback(
 }
 
 void Gbplanner::subscribeUntraversablePolygon() {
-  untraversable_polygon_subscriber_ =
-      node_->create_subscription<geometry_msgs::msg::PolygonStamped>(
-          "/traversability_estimation/untraversable_polygon", 100,
-          [this](const geometry_msgs::msg::PolygonStamped& msg) {
-            untraversablePolygonCallback(msg);
-          });
+  untraversable_polygon_subscriber_ = planner_lock::createSubscription<geometry_msgs::msg::PolygonStamped>(
+      node_, rrg_->plannerLock(), rrg_->plannerCallbackGroup(), "/traversability_estimation/untraversable_polygon",
+      rclcpp::QoS(100), [this](const geometry_msgs::msg::PolygonStamped& msg) { untraversablePolygonCallback(msg); });
 }
 
 void Gbplanner::plannerEnableUntraversablePolygonSubscriberCallback(
@@ -1355,7 +1329,6 @@ void Gbplanner::processPose(const geometry_msgs::msg::Pose& pose) {
   state[2] = pose.position.z;
   state[3] = tf2::getYaw(pose.orientation);
   rrg_->setState(state);
-  current_state_ = state;
 }
 
 void Gbplanner::odometryCallback(const nav_msgs::msg::Odometry& odo) {
@@ -1365,7 +1338,6 @@ void Gbplanner::odometryCallback(const nav_msgs::msg::Odometry& odo) {
   state[2] = odo.pose.pose.position.z;
   state[3] = tf2::getYaw(odo.pose.pose.orientation);
   rrg_->setState(state);
-  current_state_ = state;
 }
 
 void Gbplanner::robotStatusCallback(const planner_msgs::msg::RobotStatus& status) {
