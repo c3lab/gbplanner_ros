@@ -464,6 +464,12 @@ class Rrg {
   // planning callback sits in runGlobalPlanner's wait with the lock released,
   // which is when ROS 1's spinOnce() served them.
   rclcpp::CallbackGroup::SharedPtr query_cb_group_;
+  // The four Rrg timers. rclcpp takes ready timers before services within a
+  // group, and every timer waits for the planner lock, so in the planner group
+  // an overdue timer was always there to go before a queued path request,
+  // which then never ran. ROS 1's FIFO queue let no callback overtake another;
+  // a group of their own gives the same.
+  rclcpp::CallbackGroup::SharedPtr timer_cb_group_;
 
   // One buffer/listener pair for the whole class.  The ROS 1 code created a
   // throw-away tf::TransformListener inside addGeofenceAreas() and

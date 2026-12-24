@@ -2,6 +2,7 @@
 #define GBPLANNER_PLANNER_LOCK_H_
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -30,6 +31,14 @@
 //
 // Reentrant per thread, because planner callbacks call into code (buildGraph,
 // getHomingPath, ...) that also has to be safe when reached on its own.
+//
+// Taken in arrival order (a ticket lock in front of the mutex). ROS 1 served
+// its callbacks from one FIFO queue, so a path request waited behind whatever
+// was queued before it and then ran. std::shared_mutex makes no such promise:
+// whoever releases it can take it straight back, and a stream of D-GHOST
+// queries could keep a waiting planner callback out indefinitely. voxblox
+// still locks the mutex directly, outside the queue; its integrations are
+// short.
 //
 // On every acquisition the snapshot hooks run. They copy the latest odometry
 // pose into the planner's own state, so the planner sees one pose per callback
@@ -65,7 +74,7 @@ class PlannerLock {
       ++depth_;
       return Guard(this);
     }
-    mutex_->lock();
+    lockInTurn();
     owner_.store(std::this_thread::get_id());
     depth_ = 1;
     snapshot();
@@ -106,10 +115,25 @@ class PlannerLock {
   }
 
   void relock(int depth) {
-    mutex_->lock();
+    lockInTurn();
     owner_.store(std::this_thread::get_id());
     depth_ = depth;
     snapshot();
+  }
+
+  // Waits for this thread's ticket to come up, then takes the mutex. The
+  // ticket is released once the mutex is held, so the next in line queues on
+  // the mutex itself and gets it as soon as this holder lets go.
+  void lockInTurn() {
+    std::unique_lock<std::mutex> queue(queue_mutex_);
+    const unsigned long ticket = next_ticket_++;
+    queue_cv_.wait(queue, [&] { return now_serving_ == ticket; });
+    queue.unlock();
+    mutex_->lock();
+    queue.lock();
+    ++now_serving_;
+    queue.unlock();
+    queue_cv_.notify_all();
   }
 
   void snapshot() {
@@ -119,6 +143,10 @@ class PlannerLock {
   std::shared_mutex* mutex_ = nullptr;
   std::atomic<std::thread::id> owner_{};
   int depth_ = 0;  // Only touched by the owning thread.
+  std::mutex queue_mutex_;
+  std::condition_variable queue_cv_;
+  unsigned long next_ticket_ = 0;
+  unsigned long now_serving_ = 0;
   std::vector<std::function<void()>> hooks_;
 };
 

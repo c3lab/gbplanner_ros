@@ -29,16 +29,18 @@ int main(int argc, char** argv) {
 
   GbplannerRos planner(node.get());
 
-  // Four groups, one thread each, standing in for ROS 1's single spin thread
+  // Five groups, one thread each, standing in for ROS 1's single spin thread
   // (see gbplanner/planner_lock.h):
   //  - planner: every planning callback, mutually exclusive;
+  //  - timer: Rrg's timers, kept from overtaking queued planner callbacks;
   //  - query: the D-GHOST services, so they can run while a planning callback
   //    has released the lock in runGlobalPlanner's wait;
   //  - odometry: the pose sources, outside the lock;
   //  - default: voxblox, which takes the same mutex as the planner lock to
   //    integrate a cloud, so it lands between planner callbacks.
-  // Planner and query callbacks never overlap: both run under the lock.
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 4);
+  // Planner, timer and query callbacks never overlap: all run under the lock,
+  // which serves them in arrival order.
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 5);
   executor.add_node(node);
   executor.spin();
 

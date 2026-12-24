@@ -33,6 +33,8 @@ void Rrg::initializeAttributes() {
       node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   query_cb_group_ =
       node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  timer_cb_group_ =
+      node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
   visualization_ = new Visualization(node_);
 
@@ -57,7 +59,7 @@ void Rrg::initializeAttributes() {
   //
   exploring_direction_ = 0.0;
   periodic_timer_ = planner_lock::createTimer(
-      node_, planner_lock_, planner_cb_group_,
+      node_, planner_lock_, timer_cb_group_,
       std::chrono::duration<double>(kTimerPeriod), [this]() { timerCallback(); });
   odometry_ready = false;
   last_state_marker_ << 0, 0, 0, 0, 0;
@@ -98,15 +100,15 @@ void Rrg::initializeAttributes() {
       "gbplanner/explored_voxels", rclcpp::QoS(1).transient_local());
   //
   global_graph_update_timer_ = planner_lock::createTimer(
-      node_, planner_lock_, planner_cb_group_,
+      node_, planner_lock_, timer_cb_group_,
       std::chrono::duration<double>(kGlobalGraphUpdateTimerPeriod), [this]() { expandGlobalGraphTimerCallback(); });
 
   global_graph_frontier_addition_timer_ = planner_lock::createTimer(
-      node_, planner_lock_, planner_cb_group_,
+      node_, planner_lock_, timer_cb_group_,
       std::chrono::duration<double>(kGlobalGraphFrontierAdditionTimerPeriod), [this]() { expandGlobalGraphFrontierAdditionTimerCallback(); });
 
   camera_annotation_timer_ = planner_lock::createTimer(
-      node_, planner_lock_, planner_cb_group_, std::chrono::duration<double>(0.1),
+      node_, planner_lock_, timer_cb_group_, std::chrono::duration<double>(0.1),
       [this]() { cameraAnnotationTimerCallback(); });
 
   semantics_subscriber_ = planner_lock::createSubscription<planner_semantic_msgs::msg::SemanticPoint>(
