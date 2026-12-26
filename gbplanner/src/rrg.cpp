@@ -299,7 +299,9 @@ void Rrg::getExploredVolumeCallback(
 
   sensor_msgs::msg::PointCloud2 out_msg;
   pcl::toROSMsg(free_cloud, out_msg);
-  out_msg.header.frame_id = "world";
+  // The voxels are in the map's frame, the configured global frame. ROS 1
+  // hard-coded "world" here; with the default global_frame_id nothing changes.
+  out_msg.header.frame_id = planning_params_.global_frame_id;
   out_msg.header.stamp = node_->now();
   explored_voxels_pub_->publish(out_msg);
 
