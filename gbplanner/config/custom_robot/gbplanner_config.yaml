@@ -29,7 +29,10 @@
         rotations:      [0.0, 0.0, 0.0]
         fov:            [6.283185307179586, 1.5707963267948966]  # was [rad(2*pi), rad(90*pi/180)]
         resolution:     [0.17453292519943295, 0.17453292519943295] # risoluzione modello gain, non risoluzione fisica lidar (quella è per voxblox/pointcloud raw)  # was [rad(10.0*pi/180), rad(10.0*pi/180)]
-        frontier_percentage_threshold: 0.1 # 0.005
+        # Share of the whole scan (rays x max_range) that must be unknown for a frontier. The
+        # 0.1 of cave_exploration was for max_range 15 m; at 100 m that asks about 7 times as
+        # much unknown space, and drones in low rooms were left without frontiers. 0.1 * 15 / 100.
+        frontier_percentage_threshold: 0.015
       CamF:
         type:           kLidar
         max_range:      3.5
