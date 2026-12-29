@@ -1,5 +1,6 @@
 #include "gbplanner/rrg.h"
 
+#include <algorithm>
 #include <pcl/common/transforms.h>
 
 #define SQ(x) (x * x)
@@ -5101,19 +5102,41 @@ void Rrg::getFrontiers(bool skip_gain_refresh,
   // vertex type into the global graph but not the volumetric gain, so a
   // freshly grafted frontier reads zero until something recomputes it --
   // without this pass the newest frontiers would sort last for no reason.
-  std::vector<Vertex*> global_frontiers;
+  //
+  // At most kMaxGainRefresh ray casts per call: the caller holds the planner
+  // lock, and with hundreds of frontiers a full pass delays every other
+  // service. Those without a gain go first, then the others in rotation.
+  const int kMaxGainRefresh = 150;
+  std::vector<Vertex*> all_frontiers;
   for (int id = 0; id < num_vertices; ++id) {
     Vertex* v = global_graph_->getVertex(id);
-    if (v == NULL) continue;
-    if (v->type != VertexType::kFrontier) continue;
-    if (!skip_gain_refresh) {
+    if (v != NULL && v->type == VertexType::kFrontier) all_frontiers.push_back(v);
+  }
+  if (!skip_gain_refresh) {
+    int budget = kMaxGainRefresh;
+    auto refresh = [&](Vertex* v) {
       computeVolumetricGainRayModelNoBound(v->state, v->vol_gain);
-      if (!v->vol_gain.is_frontier) {
-        v->type = VertexType::kUnvisited;
-        continue;
-      }
+      if (!v->vol_gain.is_frontier) v->type = VertexType::kUnvisited;
+      --budget;
+    };
+    std::vector<Vertex*> known;
+    for (Vertex* v : all_frontiers) {
+      if (v->vol_gain.is_frontier) known.push_back(v);
+      else if (budget > 0) refresh(v);
     }
-    global_frontiers.push_back(v);
+    // all_frontiers is in id order: go on after the last one refreshed.
+    auto it = std::upper_bound(
+        known.begin(), known.end(), frontier_refresh_id_,
+        [](int id, const Vertex* v) { return id < v->id; });
+    for (size_t n = 0; n < known.size() && budget > 0; ++n, ++it) {
+      if (it == known.end()) it = known.begin();
+      frontier_refresh_id_ = (*it)->id;
+      refresh(*it);
+    }
+  }
+  std::vector<Vertex*> global_frontiers;
+  for (Vertex* v : all_frontiers) {
+    if (v->type == VertexType::kFrontier) global_frontiers.push_back(v);
   }
   if (global_frontiers.empty()) {
     RCLCPP_WARN_EXPRESSION(node_->get_logger(), global_verbosity >= Verbosity::WARN,

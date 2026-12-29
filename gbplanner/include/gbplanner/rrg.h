@@ -538,6 +538,8 @@ class Rrg {
   std::shared_ptr<GraphManager> projected_graph_;
   ShortestPathsReport local_graph_rep_;  // shortest path to root vertex
   std::shared_ptr<GraphManager> global_graph_;
+  // Last frontier whose gain getFrontiers() refreshed (its refresh rotates).
+  int frontier_refresh_id_ = -1;
   ShortestPathsReport global_graph_rep_;  // shortest path to root vertex
   std::vector<std::vector<double>> edge_inclinations_;
 
