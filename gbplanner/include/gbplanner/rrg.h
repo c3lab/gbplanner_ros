@@ -448,6 +448,9 @@ class Rrg {
 
   // Add frontiers from the local graph to the global graph
   void addFrontiers(int best_vertex_id);
+  // Recompute the gain of some frontiers of the global graph, a bounded number
+  // per call, drop those that are no longer one, and list the others.
+  void refreshFrontierGains(std::vector<Vertex*>& frontiers);
 
   void semanticsCallback(const planner_semantic_msgs::msg::SemanticPoint& semantic);
 
@@ -538,7 +541,7 @@ class Rrg {
   std::shared_ptr<GraphManager> projected_graph_;
   ShortestPathsReport local_graph_rep_;  // shortest path to root vertex
   std::shared_ptr<GraphManager> global_graph_;
-  // Last frontier whose gain getFrontiers() refreshed (its refresh rotates).
+  // Last frontier whose gain refreshFrontierGains() computed.
   int frontier_refresh_id_ = -1;
   ShortestPathsReport global_graph_rep_;  // shortest path to root vertex
   std::vector<std::vector<double>> edge_inclinations_;

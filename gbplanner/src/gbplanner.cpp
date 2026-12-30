@@ -1,6 +1,14 @@
 #include "gbplanner/gbplanner.h"
 
+#include <chrono>
+
 #include <nav_msgs/msg/path.hpp>
+
+// Milliseconds between two instants, for the [Timing] log lines.
+static double millis(std::chrono::steady_clock::time_point a,
+                     std::chrono::steady_clock::time_point b) {
+  return std::chrono::duration<double, std::milli>(b - a).count();
+}
 
 // namespace explorer {
 
@@ -195,8 +203,12 @@ void Gbplanner::plannerGetFrontiersCallback(
     const std::shared_ptr<planner_msgs::srv::PlannerGetFrontiers::Request> req,
     std::shared_ptr<planner_msgs::srv::PlannerGetFrontiers::Response> res) {
   res->frontiers.clear();
+  const auto t0 = std::chrono::steady_clock::now();
   if (req->force_update) rrg_->updateFrontiers();
+  const auto t1 = std::chrono::steady_clock::now();
   rrg_->getFrontiers(req->skip_gain_refresh, res->frontiers);
+  RCLCPP_INFO(node_->get_logger(), "[Timing] get_frontiers: update %.0f ms, list %.0f ms, %zu frontiers",
+              millis(t0, t1), millis(t1, std::chrono::steady_clock::now()), res->frontiers.size());
   res->header.stamp = node_->now();
   res->header.frame_id = planning_params_.global_frame_id;
   res->success = !res->frontiers.empty();
@@ -206,7 +218,10 @@ void Gbplanner::plannerGetTargetCostsCallback(
     const std::shared_ptr<planner_msgs::srv::PlannerGetTargetCosts::Request> req,
     std::shared_ptr<planner_msgs::srv::PlannerGetTargetCosts::Response> res) {
   res->costs.clear();
+  const auto t0 = std::chrono::steady_clock::now();
   rrg_->getTargetCosts(req->targets, res->costs);
+  RCLCPP_INFO(node_->get_logger(), "[Timing] get_target_costs: %.0f ms, %zu targets",
+              millis(t0, std::chrono::steady_clock::now()), req->targets.size());
   res->header.stamp = node_->now();
   res->header.frame_id = planning_params_.global_frame_id;
   // Costing a target the robot cannot reach is a valid answer, so success
@@ -220,6 +235,7 @@ void Gbplanner::plannerValidateFrontiersCallback(
     std::shared_ptr<planner_msgs::srv::PlannerValidateFrontiers::Response> res) {
   res->is_unknown.clear();
   res->gains.clear();
+  const auto t0 = std::chrono::steady_clock::now();
   for (const auto& target : req->positions) {
     Eigen::Vector3d pos(target.x, target.y, target.z);
     // In GBPlanner, a frontier is a viewpoint (in kFree space) that sees enough kUnknown space.
@@ -228,6 +244,8 @@ void Gbplanner::plannerValidateFrontiersCallback(
     res->is_unknown.push_back(vgain.is_frontier);
     res->gains.push_back(vgain.gain);
   }
+  RCLCPP_INFO(node_->get_logger(), "[Timing] validate_frontiers: %.0f ms, %zu positions",
+              millis(t0, std::chrono::steady_clock::now()), req->positions.size());
   res->success = true;
 }
 

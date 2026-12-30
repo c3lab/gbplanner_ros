@@ -1,5 +1,7 @@
 #include "gbplanner/gbplanner_ros.h"
 
+#include <chrono>
+
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
 GbplannerRos::GbplannerRos(rclcpp::Node* node) : node_(node)
@@ -29,7 +31,10 @@ void GbplannerRos::plannerServiceCallback(
 {
   gbplanner_->setPlannerSrvReq(*req);
   
+  const auto t0 = std::chrono::steady_clock::now();
   tree_.tickOnce();
+  RCLCPP_INFO(node_->get_logger(), "[Timing] plan: %.0f ms",
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 
   gbplanner_->getPlannerSrvRes(*res);
   std::cout << "Sending response to PCI: " << res->status << std::endl;
