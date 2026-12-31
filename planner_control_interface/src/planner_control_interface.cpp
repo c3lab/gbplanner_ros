@@ -801,6 +801,9 @@ void PlannerControlInterface::run() {
     // For ANYmal, reset everything to manual then wait for operator.
     resetPlanner();
   }
+  // A tick longer than its period leaves the timer due again at once, and the
+  // executor serves timers before services: a stop would never get its turn.
+  run_timer_->reset();
 }
 
 void PlannerControlInterface::runGlobalRepositioning() {
