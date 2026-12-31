@@ -801,6 +801,15 @@ void PlannerControlInterface::run() {
     // For ANYmal, reset everything to manual then wait for operator.
     resetPlanner();
   }
+
+  // ROS 1 ended every iteration with ros::spinOnce(), so a stop or a new goal
+  // queued during a long iteration was served before the next one began.
+  // rclcpp serves a ready timer before the services of its group, so after an
+  // iteration that outlasted the 50 ms period (a planner call that fails can
+  // take seconds) this timer would fire again at once and keep them waiting.
+  // Restarting the period hands the executor that turn back.
+  if (run_timer_ && run_timer_->time_until_trigger().count() <= 0)
+    run_timer_->reset();
 }
 
 void PlannerControlInterface::runGlobalRepositioning() {
