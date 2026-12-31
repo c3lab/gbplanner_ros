@@ -69,8 +69,8 @@ services:
       # puts a key in a layer; the Dockerfile mounts it on the vcs import step.
       ssh:
         - default
-    network_mode: host
-    ipc: host
+    network_mode: ${DGHOST_NET:-host}
+    ipc: ${DGHOST_NET:-host}
     privileged: true
     deploy:
       resources:
